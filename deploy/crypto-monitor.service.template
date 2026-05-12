@@ -1,0 +1,24 @@
+[Unit]
+Description=Crypto funding and spread realtime monitor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=crypto-monitor
+WorkingDirectory=/opt/crypto-monitor
+EnvironmentFile=/etc/crypto-monitor.env
+ExecStart=/usr/bin/python3 /opt/crypto-monitor/crypto_funding_spread_monitor.py --symbols ALL --alerts --webhook-type ${WEBHOOK_TYPE} --interval ${MONITOR_INTERVAL_SECONDS} --funding-horizon-hours ${FUNDING_HORIZON_HOURS} --funding-intervals ${FUNDING_INTERVALS}
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+# Basic hardening for a no-key public-data monitor. The webhook URL still lives in /etc/crypto-monitor.env.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target
