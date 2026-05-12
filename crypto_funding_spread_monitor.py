@@ -8,11 +8,15 @@ All integrations use public market-data endpoints and require no API keys.
 from __future__ import annotations
 
 import argparse
+import base64
 import concurrent.futures
 import dataclasses
 import datetime as dt
+import hashlib
+import hmac
 import json
 import math
+import os
 import sys
 import time
 import urllib.error
@@ -42,6 +46,10 @@ EXCHANGE_LABELS = {
     "gate": "Gate.io",
     "bybit": "Bybit",
     "bitget": "Bitget",
+}
+WEBHOOK_ENV_VARS = {
+    "feishu": "FEISHU_WEBHOOK_URL",
+    "wecom": "WECOM_WEBHOOK_URL",
 }
 
 
@@ -569,6 +577,57 @@ def filter_new_alerts(alerts: list[Alert], seen_alerts: set[tuple[str, str, str,
     return new_alerts
 
 
+
+def feishu_sign(secret: str, timestamp: int) -> str:
+    string_to_sign = f"{timestamp}\n{secret}"
+    digest = hmac.new(string_to_sign.encode("utf-8"), digestmod=hashlib.sha256).digest()
+    return base64.b64encode(digest).decode("utf-8")
+
+
+def build_webhook_payload(webhook_type: str, text: str, secret: str | None = None) -> dict[str, Any]:
+    if webhook_type == "feishu":
+        payload: dict[str, Any] = {"msg_type": "text", "content": {"text": text}}
+        if secret:
+            timestamp = int(time.time())
+            payload["timestamp"] = str(timestamp)
+            payload["sign"] = feishu_sign(secret, timestamp)
+        return payload
+    if webhook_type == "wecom":
+        return {"msgtype": "text", "text": {"content": text}}
+    raise ValueError(f"Unsupported webhook type '{webhook_type}'. Use feishu or wecom.")
+
+
+def resolve_webhook_url(webhook_type: str | None, webhook_url: str | None) -> str | None:
+    if webhook_url:
+        return webhook_url
+    if not webhook_type:
+        return None
+    env_var = WEBHOOK_ENV_VARS.get(webhook_type)
+    return os.environ.get(env_var, "") if env_var else None
+
+
+def send_webhook_alerts(
+    alerts: list[Alert],
+    webhook_type: str | None,
+    webhook_url: str | None,
+    webhook_secret: str | None,
+) -> list[str]:
+    if not alerts or not webhook_type:
+        return []
+    resolved_url = resolve_webhook_url(webhook_type, webhook_url)
+    if not resolved_url:
+        return [f"{webhook_type} webhook URL is missing. Use --webhook-url or {WEBHOOK_ENV_VARS.get(webhook_type, 'an env var')}."]
+
+    errors = []
+    for alert in alerts:
+        payload = build_webhook_payload(webhook_type, alert.message, webhook_secret)
+        try:
+            request_json(resolved_url, method="POST", payload=payload, timeout=10.0)
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError) as exc:
+            errors.append(f"{webhook_type} webhook failed for {alert.symbol}: {exc}")
+    return errors
+
+
 def fmt(value: Any, precision: int = 4) -> str:
     if value is None:
         return "-"
@@ -618,6 +677,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--min-funding-bps", type=float, default=0.0, help="Only show rows with at least this funding spread.")
     parser.add_argument("--alerts", action="store_true", help="Emit one-time alerts for the top price-spread and funding opportunities.")
     parser.add_argument("--alert-top", type=int, default=5, help="How many top price-spread and top funding alerts to consider each cycle.")
+    parser.add_argument("--webhook-type", choices=("feishu", "wecom"), help="Send emitted alerts to a Feishu or WeCom incoming robot webhook.")
+    parser.add_argument("--webhook-url", help="Incoming robot webhook URL. If omitted, uses FEISHU_WEBHOOK_URL or WECOM_WEBHOOK_URL.")
+    parser.add_argument("--webhook-secret", help="Optional Feishu incoming robot signing secret.")
     parser.add_argument("--repeat-alerts", action="store_true", help="Repeat the same alert every cycle instead of alerting once per symbol/direction.")
     parser.add_argument("--funding-horizon-hours", type=float, default=DEFAULT_FUNDING_HORIZON_HOURS, help="Holding horizon used for estimated funding income.")
     parser.add_argument("--funding-intervals", default="", help="Override funding intervals as exchange=hours, e.g. aster=1,binance=4,okx=8.")
@@ -650,6 +712,7 @@ def main(argv: list[str] | None = None) -> int:
         rows = spread_rows(snapshots, args.min_spread_bps, args.min_funding_bps)
         alerts = build_alerts(rows, snapshots, funding_intervals, args.funding_horizon_hours, args.alert_top) if args.alerts else []
         alerts_to_emit = filter_new_alerts(alerts, seen_alerts, args.repeat_alerts)
+        webhook_errors = send_webhook_alerts(alerts_to_emit, args.webhook_type, args.webhook_url, args.webhook_secret)
         if args.json:
             print(
                 json.dumps(
@@ -658,6 +721,7 @@ def main(argv: list[str] | None = None) -> int:
                         "rows": rows[: args.top],
                         "alerts": [alert.to_dict() for alert in alerts_to_emit],
                         "errors": errors,
+                        "webhook_errors": webhook_errors,
                     },
                     indent=2,
                     sort_keys=True,
@@ -677,6 +741,10 @@ def main(argv: list[str] | None = None) -> int:
                         print(f"- {alert.message}")
                 else:
                     print("- No new top-5 alerts this cycle.")
+            if webhook_errors:
+                print("\nWebhook errors:", file=sys.stderr)
+                for error in webhook_errors:
+                    print(f"- {error}", file=sys.stderr)
             if errors:
                 print("\nErrors:", file=sys.stderr)
                 for exchange, error in sorted(errors.items()):

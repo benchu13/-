@@ -74,6 +74,39 @@ python3 crypto_funding_spread_monitor.py --symbols ALL --alerts --min-spread-bps
 python3 crypto_funding_spread_monitor.py --symbols ALL --alerts --funding-horizon-hours 4 --funding-intervals aster=1,binance=4
 ```
 
+## 发送警报到飞书或企业微信
+
+可以。脚本支持把每条新增警报发到**飞书自定义机器人**或**企业微信/企微群机器人**。建议把 webhook URL 放到环境变量里，避免出现在 shell 历史或日志中。
+
+### 飞书
+
+```bash
+export FEISHU_WEBHOOK_URL='https://open.feishu.cn/open-apis/bot/v2/hook/你的-token'
+python3 crypto_funding_spread_monitor.py --symbols ALL --alerts --webhook-type feishu --interval 5
+```
+
+如果飞书机器人开启了“签名校验”，再传入 secret：
+
+```bash
+export FEISHU_WEBHOOK_URL='https://open.feishu.cn/open-apis/bot/v2/hook/你的-token'
+python3 crypto_funding_spread_monitor.py --symbols ALL --alerts --webhook-type feishu --webhook-secret '你的-sign-secret'
+```
+
+### 企业微信 / 企微
+
+```bash
+export WECOM_WEBHOOK_URL='https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=你的-key'
+python3 crypto_funding_spread_monitor.py --symbols ALL --alerts --webhook-type wecom --interval 5
+```
+
+也可以直接传 URL，但不推荐在共享机器上这样做：
+
+```bash
+python3 crypto_funding_spread_monitor.py --symbols ALL --alerts --webhook-type wecom --webhook-url 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=你的-key'
+```
+
+Webhook 只发送本轮新增警报；默认去重，所以同一个“警报类型 + 币种 + 做多交易所 + 做空交易所”不会每 5 秒重复刷屏。需要每轮重复推送时加 `--repeat-alerts`。
+
 ## 输出 JSON，接入告警系统
 
 ```bash
@@ -85,6 +118,7 @@ JSON 会包含：
 - `rows`：表格数据。
 - `alerts`：本轮新增警报，包括 `message`、`long_exchange`、`short_exchange`、`price_spread_pct`、`funding_income_pct`、`estimated_total_pct`。
 - `errors`：交易所请求错误，便于监控 API 或网络问题。
+- `webhook_errors`：飞书/企微推送失败时的错误信息。
 
 ## 字段说明
 

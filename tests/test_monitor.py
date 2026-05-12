@@ -5,7 +5,9 @@ from crypto_funding_spread_monitor import (
     build_alerts,
     funding_income_pct,
     normalize_symbol,
+    build_webhook_payload,
     parse_funding_intervals,
+    resolve_webhook_url,
     spread_rows,
 )
 
@@ -68,6 +70,20 @@ class MonitorTests(unittest.TestCase):
         self.assertIn("在 #Aster 做多", price_alert.message)
         self.assertIn("在 #币安 做空", price_alert.message)
         self.assertIn("合计毛收益约 6.6000%", price_alert.message)
+
+    def test_build_webhook_payloads_for_feishu_and_wecom(self):
+        feishu = build_webhook_payload("feishu", "警报内容")
+        self.assertEqual(feishu, {"msg_type": "text", "content": {"text": "警报内容"}})
+
+        wecom = build_webhook_payload("wecom", "警报内容")
+        self.assertEqual(wecom, {"msgtype": "text", "text": {"content": "警报内容"}})
+
+    def test_resolve_webhook_url_uses_matching_environment_variable(self):
+        import os
+
+        os.environ["FEISHU_WEBHOOK_URL"] = "https://example.invalid/feishu"
+        self.assertEqual(resolve_webhook_url("feishu", None), "https://example.invalid/feishu")
+        self.assertEqual(resolve_webhook_url("wecom", "https://example.invalid/wecom"), "https://example.invalid/wecom")
 
 
 if __name__ == "__main__":
